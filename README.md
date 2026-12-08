@@ -1,51 +1,93 @@
 # midi-codecs
 
+MIDI codecs, HuggingFace WordLevel tokenizer helpers, and fortepyan-based MIDI I/O for shipping piano language models.
+
+Install this package next to a checkpoint that contains `tokenizer.json`, `midi_codec.json`, and model weights. It turns MIDI files into the token ids the model expects, and turns generated ids back into MIDI.
+
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
-## Development
+## Install
 
-### Install
+From GitHub:
 
-`uv sync` creates `.venv` and installs from the lockfile:
+```bash
+pip install "git+https://github.com/WojciechMat/midi-codecs.git"
+```
+
+Or clone and develop locally:
 
 ```bash
 uv sync
-cp .env.template .env
 ```
 
-Fill in `.env` as needed.
+## Encode and decode
 
-Add a runtime dependency with `uv add <package>`. Add a dev dependency with `uv add --dev <package>`.
+```python
+from pathlib import Path
 
-Run tools through uv so they use this project's environment:
+from transformers import AutoModelForCausalLM
+
+from midi_codecs import (
+    FortepyanPreprocessor,
+    encode_notes,
+    load_tokenizer_and_codec,
+    notes_to_midi,
+)
+
+model_dir = "path/to/checkpoint"  # tokenizer.json + midi_codec.json + weights
+tokenizer, codec = load_tokenizer_and_codec(model_dir)
+model = AutoModelForCausalLM.from_pretrained(model_dir)
+
+notes = FortepyanPreprocessor()(Path("prompt.mid").read_bytes())
+prompt_ids = encode_notes(notes, codec=codec, tokenizer=tokenizer)
+
+# generate with the model, then decode:
+# generated_ids = ...
+out_notes = codec.untokenize(
+    tokenizer.convert_ids_to_tokens(generated_ids),
+    complete_notes=True,
+)
+Path("out.mid").write_bytes(notes_to_midi(out_notes))
+```
+
+Shipped checkpoints typically pin the dyadic codec via `midi_codec.json`, for example:
+
+```json
+{"name": "dyadic", "config": {"time_unit": 0.01, "n_velocity_bins": 32, "max_time_step": 1.0}}
+```
+
+## MIDI preprocessing
+
+`FortepyanPreprocessor` matches the training note tables (`*-sustain-v2`):
+
+- Merges tracks and converts ticks to seconds.
+- Extends note ends with the sustain pedal (CC64; fortepyan threshold 62).
+- Keeps pitches in 21–108 (88 piano keys). The dyadic codec has no tokens outside that range.
+
+## Public API
+
+| Symbol | Role |
+| --- | --- |
+| `build_codec` / `codec_from_dict` | Construct a codec by name or from `midi_codec.json` |
+| `build_hf_tokenizer` / `save_tokenizer_and_codec` / `load_tokenizer_and_codec` | WordLevel HF tokenizer + codec sidecar |
+| `encode_notes` | Notes DataFrame → token ids |
+| `FortepyanPreprocessor` | MIDI bytes → notes DataFrame |
+| `notes_to_midi` | Notes DataFrame → MIDI bytes |
+
+Registered codecs: `dyadic`, `beat`, `one_time`, `oore`.
+
+## Development
 
 ```bash
+uv sync
 uv run pytest
 uv run ruff check --fix .
 uv run ruff format .
 uv run ty check
 ```
 
-### Pre-commit hooks
-
-Install [pre-commit](https://pre-commit.com/) once on the machine (`uv tool install pre-commit` or `brew install pre-commit`), then in each cloned project:
+Install [pre-commit](https://pre-commit.com/) once, then:
 
 ```bash
 pre-commit install
-```
-
-That enables both commit and push hooks.
-
-On **commit**, hooks fix trailing whitespace, check YAML, run Ruff (lint + format), and run ty. On **push**, pytest runs as well.
-
-Run everything against the whole repo without committing:
-
-```bash
-pre-commit run --all-files
-```
-
-Run only the push-stage hooks (including pytest):
-
-```bash
-pre-commit run --all-files --hook-stage pre-push
 ```
