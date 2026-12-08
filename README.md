@@ -25,30 +25,33 @@ uv sync
 ```python
 from pathlib import Path
 
-from transformers import AutoModelForCausalLM
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from midi_codecs import (
-    FortepyanPreprocessor,
-    encode_notes,
-    load_tokenizer_and_codec,
-    notes_to_midi,
-)
+from midi_codecs import FortepyanPreprocessor, encode_notes, load_codec, notes_to_midi
 
-model_dir = "path/to/checkpoint"  # tokenizer.json + midi_codec.json + weights
-tokenizer, codec = load_tokenizer_and_codec(model_dir)
-model = AutoModelForCausalLM.from_pretrained(model_dir)
+repo_id = "wmatejuk/midi-gpt-38M"  # or a local checkpoint directory
+model = AutoModelForCausalLM.from_pretrained(repo_id)
+tokenizer = AutoTokenizer.from_pretrained(repo_id)
+codec = load_codec(repo_id)
 
 notes = FortepyanPreprocessor()(Path("prompt.mid").read_bytes())
 prompt_ids = encode_notes(notes, codec=codec, tokenizer=tokenizer)
+output = model.generate(
+    torch.tensor([prompt_ids]),
+    max_new_tokens=256,
+    eos_token_id=tokenizer.eos_token_id,
+)
+generated_ids = output[0].tolist()
 
-# generate with the model, then decode:
-# generated_ids = ...
 out_notes = codec.untokenize(
     tokenizer.convert_ids_to_tokens(generated_ids),
     complete_notes=True,
 )
 Path("out.mid").write_bytes(notes_to_midi(out_notes))
 ```
+
+For a Hub subfolder, pass the same `subfolder=` to the model, tokenizer, and `load_codec`.
 
 Shipped checkpoints typically pin the dyadic codec via `midi_codec.json`, for example:
 
@@ -69,7 +72,7 @@ Shipped checkpoints typically pin the dyadic codec via `midi_codec.json`, for ex
 | Symbol | Role |
 | --- | --- |
 | `build_codec` / `codec_from_dict` | Construct a codec by name or from `midi_codec.json` |
-| `build_hf_tokenizer` / `save_tokenizer_and_codec` / `load_tokenizer_and_codec` | WordLevel HF tokenizer + codec sidecar |
+| `build_hf_tokenizer` / `save_tokenizer_and_codec` / `load_tokenizer_and_codec` / `load_codec` | WordLevel HF tokenizer + codec sidecar |
 | `encode_notes` | Notes DataFrame → token ids |
 | `FortepyanPreprocessor` | MIDI bytes → notes DataFrame |
 | `notes_to_midi` | Notes DataFrame → MIDI bytes |

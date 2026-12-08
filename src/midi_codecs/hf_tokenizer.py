@@ -164,13 +164,56 @@ def encode_notes(
     return ids if isinstance(ids, list) else [ids]
 
 
-def load_codec(directory: str | Path) -> MidiCodec:
-    """Rebuild the codec from ``midi_codec.json`` in ``directory``."""
-    with (Path(directory) / CODEC_CONFIG_FILENAME).open("r", encoding="utf-8") as file:
+def load_codec(source: str | Path, *, subfolder: str | None = None) -> MidiCodec:
+    """Rebuild the codec from ``midi_codec.json``.
+
+    ``source`` may be a local directory or a Hugging Face Hub model id. When
+    ``source`` exists on disk it is read locally; otherwise it is treated as a
+    Hub repo id and ``midi_codec.json`` is downloaded (optionally from
+    ``subfolder``).
+    """
+    path = _codec_config_path(source, subfolder=subfolder)
+    with Path(path).open("r", encoding="utf-8") as file:
         return codec_from_dict(json.load(file))
 
 
-def load_tokenizer_and_codec(directory: str | Path) -> tuple[PreTrainedTokenizerFast, MidiCodec]:
-    """Load the HuggingFace tokenizer and codec saved by ``save_tokenizer_and_codec``."""
-    tokenizer = PreTrainedTokenizerFast.from_pretrained(directory)
-    return tokenizer, load_codec(directory)
+def load_tokenizer_and_codec(
+    source: str | Path,
+    *,
+    subfolder: str | None = None,
+) -> tuple[PreTrainedTokenizerFast, MidiCodec]:
+    """Load the HuggingFace tokenizer and codec saved by ``save_tokenizer_and_codec``.
+
+    ``source`` may be a local directory or a Hugging Face Hub model id, matching
+    ``PreTrainedTokenizerFast.from_pretrained``. Pass ``subfolder`` when the
+    export lives under a Hub subfolder.
+    """
+    if subfolder is None:
+        tokenizer = PreTrainedTokenizerFast.from_pretrained(source)
+    else:
+        tokenizer = PreTrainedTokenizerFast.from_pretrained(source, subfolder=subfolder)
+    return tokenizer, load_codec(source, subfolder=subfolder)
+
+
+def _codec_config_path(source: str | Path, *, subfolder: str | None = None) -> str:
+    """Return a filesystem path to ``midi_codec.json`` for ``source``."""
+    local = Path(source)
+    if local.exists():
+        if subfolder is not None:
+            local = local / subfolder
+        path = local / CODEC_CONFIG_FILENAME
+        if not path.is_file():
+            raise FileNotFoundError(f"No {CODEC_CONFIG_FILENAME} in {local}.")
+        return str(path)
+
+    try:
+        from huggingface_hub import hf_hub_download
+    except ImportError as error:
+        raise RuntimeError("Install huggingface_hub to load codecs from the Hugging Face Hub.") from error
+
+    return hf_hub_download(
+        repo_id=str(source),
+        filename=CODEC_CONFIG_FILENAME,
+        subfolder=subfolder,
+        repo_type="model",
+    )
